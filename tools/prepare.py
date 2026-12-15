@@ -17,6 +17,9 @@ with zipfile.ZipFile(bun) as z:
 
 def patch(code):
 	# Exact symbols are from OpenVSCode 1.109.5 only; never fuzzy-patch a new release.
+	# Tauri rejects frontendDist/node_modules even when it only contains browser assets.
+	# Preserve the VS Code module layout under a different, static-only directory.
+	code = code.replace('vs/../../node_modules', 'vs/../../vendor-assets')
 	def replace(old, new):
 		nonlocal code
 		if code.count(old) != 1:
@@ -52,15 +55,19 @@ with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
 				continue
 			if path.endswith(('.map','.node','.sh','.exe','.ps1','.dll','.so','.dylib')) or '/node/' in path or '/node_modules/' in path:
 				continue
-			file = (stage/path).resolve()
+			# This is a static resource, not an installable Node dependency tree.
+			output_path = 'vendor-assets/'+path[len('node_modules/'):] if path.startswith('node_modules/') else path
+			file = (stage/output_path).resolve()
 			if not file.is_relative_to(stage.resolve()):
 				raise ValueError(path)
 			file.parent.mkdir(parents=True,exist_ok=True)
 			data = tar.extractfile(entry).read()
 			if path == 'out/vs/code/browser/workbench/workbench.js':
 				data = patch(data.decode()).encode()
+			elif path.startswith('out/') and path.endswith('.js') and b'vs/../../node_modules' in data:
+				data = data.replace(b'vs/../../node_modules', b'vs/../../vendor-assets')
 			file.write_bytes(data)
-	for item in ['out/vs/code/browser/workbench/workbench.js','out/nls.messages.js','out/vs/code/browser/workbench/workbench.css','extensions/theme-defaults/package.json','node_modules/vscode-oniguruma/release/onig.wasm']:
+	for item in ['out/vs/code/browser/workbench/workbench.js','out/nls.messages.js','out/vs/code/browser/workbench/workbench.css','extensions/theme-defaults/package.json','vendor-assets/vscode-oniguruma/release/onig.wasm']:
 		if not (stage/item).is_file():
 			raise RuntimeError('Missing web asset: '+item)
 	if hashlib.sha256(ZH.read_bytes()).hexdigest() != ZH_HASH:
@@ -81,6 +88,11 @@ with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
 	if index != len(values): raise RuntimeError('NLS keys mismatch')
 	print('zh-cn indexed messages:',translated,'/',index)
 	(stage/'out/nls.messages.js').write_text('globalThis._VSCODE_NLS_LANGUAGE="zh-cn";globalThis._VSCODE_NLS_MESSAGES='+json.dumps(values,ensure_ascii=False)+';',encoding='utf-8')
-	shutil.copytree(stage,ROOT/'dist',dirs_exist_ok=True)
+	# A previous preparation may have left node_modules in dist. Never leave it
+	# behind: Tauri rejects the entire frontendDist before bundling starts.
+	destination = ROOT/'dist'
+	if destination.is_dir():
+		shutil.rmtree(destination)
+	shutil.copytree(stage,destination)
 (runtime/'NOTICE.txt').write_text('\n\n'.join(notices),encoding='utf-8')
 print('Staged Code OSS workbench, native adapter and standalone bun.exe')
