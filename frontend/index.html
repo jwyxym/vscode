@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width,initial-scale=1">
+	<meta id="vscode-workbench-web-configuration" data-settings='{"callbackRoute":"/callback","enableWorkspaceTrust":true,"configurationDefaults":{"window.menuBarVisibility":"visible","window.customTitleBarVisibility":"auto","workbench.startupEditor":"none","telemetry.telemetryLevel":"off","extensions.autoCheckUpdates":false,"extensions.autoUpdate":false,"workbench.enableExperiments":false}}'>
+	<meta id="vscode-workbench-web-base-url" data-settings="/">
+	<title>VS Code</title>
+	<link rel="stylesheet" href="out/vs/code/browser/workbench/workbench.css">
+	<link rel="stylesheet" href="desktop.css">
+</head>
+<body>
+	<output id="status" hidden role="alert"></output>
+	<section id="panel" hidden><form><input id="query" autocomplete="off" placeholder="输入关键字，按 Enter 搜索"><button>搜索</button><button type="button" id="close">关闭</button></form><div id="results"></div></section>
+	<div id="workbench"></div>
+	<script src="desktop.js"></script>
+	<script type="module" src="start.js"></script>
+</body>
+</html>

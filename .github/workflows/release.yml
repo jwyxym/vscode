@@ -1,0 +1,149 @@
+name: Desktop release
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: windows-x64, runner: windows-2025, target: x86_64-pc-windows-msvc, formats: exe}
+          - {platform: windows-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, formats: exe}
+          - {platform: macos-x64, runner: macos-15-intel, target: x86_64-apple-darwin, formats: dmg}
+          - {platform: macos-arm64, runner: macos-15, target: aarch64-apple-darwin, formats: dmg}
+          - {platform: linux-x64, runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, formats: 'deb rpm'}
+          - {platform: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, formats: 'deb rpm'}
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      FORMATS: ${{ matrix.formats }}
+      PYTHONUTF8: '1'
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: ${{ contains(matrix.platform, 'arm64') && 'arm64' || 'x64' }}
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf rpm build-essential libfuse2t64
+      - name: Set up native Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add "$TARGET"
+      - name: Verify CLI, set package version and prepare native runtime
+        run: |
+          python tools/release.py
+          python tools/fetch.py
+          python tools/prepare.py
+      - name: Compile and bundle release
+        working-directory: src-tauri
+        run: |
+          cargo tauri --version
+          cargo tauri build --ci --target "$TARGET" --features custom-protocol -- --locked
+      - name: Collect and verify expected installers
+        run: |
+          python - <<'PY'
+          import os, pathlib, shutil
+          root = pathlib.Path('src-tauri/target') / os.environ['TARGET'] / 'release/bundle'
+          output = pathlib.Path('installers')
+          output.mkdir()
+          for ext in os.environ['FORMATS'].split():
+              folder = 'nsis' if ext == 'exe' else ext
+              files = list((root / folder).glob('*.' + ext))
+              if len(files) != 1 or not files[0].stat().st_size:
+                  raise SystemExit(f'Expected one {ext} installer, got {files}')
+              shutil.copyfile(files[0], output / f"tauri2-vscode-{os.environ['PLATFORM']}.{ext}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.platform }}
+          path: installers/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    name: Publish ${{ github.ref_name }}
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: installers
+      - name: Publish versioned installers and checksums
+        working-directory: installers
+        run: |
+          set -euo pipefail
+          test "$(find . -type f | wc -l)" -eq 8
+          sha256sum tauri2-vscode-* > SHA256SUMS.txt
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" ./* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" ./* --verify-tag --title "tauri2-vscode $GITHUB_REF_NAME" --generate-notes --latest=false
+          fi
+
+  rolling:
+    name: Update release-latest
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release-latest
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Mirror highest published numeric version without downgrading on reruns
+        run: |
+          set -euo pipefail
+          repo="repos/$GH_REPO"
+          version=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)
+          test -n "$version"
+          sha=$(gh api "$repo/commits/$version" --jq .sha)
+          gh release download "$version" --dir installers --pattern 'tauri2-vscode-*' --pattern 'SHA256SUMS.txt'
+          cd installers
+          sha256sum --check SHA256SUMS.txt
+          test "$(find . -type f | wc -l)" -eq 9
+          tag=release-latest
+          notes="Latest stable build: [$version]($GITHUB_SERVER_URL/$GH_REPO/releases/tag/$version) ($sha)"
+          if gh api "$repo/git/ref/tags/$tag" >/dev/null 2>&1; then
+            gh api --method PATCH "$repo/git/refs/tags/$tag" -f sha="$sha" -F force=true >/dev/null
+          else
+            gh api --method POST "$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" >/dev/null
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" ./* --clobber
+            gh release edit "$tag" --title "tauri2-vscode $version (latest)" --notes "$notes" --latest
+          else
+            gh release create "$tag" ./* --verify-tag --title "tauri2-vscode $version (latest)" --notes "$notes" --latest
+          fi
