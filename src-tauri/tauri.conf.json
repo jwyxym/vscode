@@ -13,7 +13,7 @@
 		"active": true,
 		"targets": ["nsis"],
 		"resources": {"runtime/bun.exe":"bun.exe","runtime/NOTICE.txt":"THIRD-PARTY.txt"},
-		"windows": {"nsis":{"installMode":"currentUser","installerHooks":"installer/hooks.nsh"}},
+		"windows": {"nsis":{"installMode":"currentUser"}},
 		"icon": ["icons/icon.ico"]
 	}
 }

@@ -41,10 +41,10 @@ def configure(config, version):
 	bundle = config['bundle']
 	bundle['targets'] = {'windows':['nsis'],'darwin':['dmg'],'linux':['deb','rpm']}[SYSTEM]
 	bundle['resources'] = {'runtime/'+EXECUTABLE:EXECUTABLE,'runtime/NOTICE.txt':'THIRD-PARTY.txt'}
-	if SYSTEM == 'windows':
-		bundle['resources']['../bin/code.cmd'] = 'bin/code.cmd'
-	else:
+	if SYSTEM != 'windows':
 		bundle['icon'] = ['icons/icon.png']
+	else:
+		bundle['windows'] = {'nsis': {'installMode': 'currentUser'}}
 	if SYSTEM == 'linux':
 		config['mainBinaryName'] = 'tauri2-vscode'
 	if SYSTEM == 'darwin':

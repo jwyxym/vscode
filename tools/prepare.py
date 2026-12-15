@@ -41,8 +41,6 @@ with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
 	stage = pathlib.Path(tmp)
 	shutil.copytree(ROOT/'frontend',stage,dirs_exist_ok=True)
 	shutil.copyfile(ROOT/'src-tauri/icons/icon.ico',stage/'favicon.ico')
-	for license in sorted((ROOT/'licenses').iterdir()):
-		notices.append(license.name+'\n'+license.read_text(encoding='utf-8'))
 	with tarfile.open(archive, 'r:gz') as tar:
 		for entry in tar:
 			if not entry.isfile() or not entry.name.startswith(WEB+'/'):
